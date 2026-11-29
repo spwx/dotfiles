@@ -84,7 +84,13 @@ in
   programs.emacs = {
     enable = true;
     package = pkgs.emacs;
-    extraPackages = epkgs: [ epkgs.treesit-grammars.with-all-grammars ];
+    extraPackages = epkgs: [
+      epkgs.treesit-grammars.with-all-grammars
+      # Terminal. Nix builds ghostel's native module from source (it needs
+      # Zig 0.16 exactly), pinned with the Lisp by flake.lock.
+      epkgs.ghostel
+      epkgs.evil-ghostel
+    ];
   };
 
 

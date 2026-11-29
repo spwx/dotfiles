@@ -37,6 +37,7 @@
   (ring-bell-function #'ignore)
   (make-backup-files nil)          ; no foo.txt~ files
   (create-lockfiles nil)           ; no .#foo.txt files
+  (remote-file-name-inhibit-auto-save t) ; no #foo.txt# auto-saves for TRAMP files
   (use-short-answers t)            ; y/n instead of yes/no
   (tab-always-indent 'complete)    ; TAB indents, or completes if already indented
   (column-number-indicator-zero-based nil) ; columns start at 1, not zero
@@ -45,10 +46,35 @@
   (help-window-select t)           ; jump into *Help* when it opens
   (global-auto-revert-non-file-buffers t) ; also refresh dired etc.
   (treesit-font-lock-level 4)      ; richest tree-sitter highlighting
+  (project-kill-buffers-display-buffer-list t) ; SPC p k lists what it will close
+  ;; SPC p p, pick a project, then one key. Each matches the key you'd
+  ;; use inside the project: f = SPC p f, s = SPC p s, m = SPC g g, and a /
+  ;; t open an agent / terminal at its root (like SPC a a / SPC t). These
+  ;; all honour `project-current-directory-override', which is how they
+  ;; know the project you picked without visiting a file there.
+  (project-switch-commands
+   '((project-find-file "Find file" ?f)
+     (my/consult-ripgrep-project "Search" ?s)
+     (magit-project-status "Magit" ?m)
+     (agent-shell "Agent" ?a)
+     (ghostel-project "Terminal" ?t)))
   :config
   (global-auto-revert-mode)        ; reload buffers when files change on disk
   (column-number-mode)
+  (global-hl-line-mode)            ; highlight the cursor's line
   (which-key-mode)
+  ;; Name the SPC groups in which-key's popup instead of "+prefix".
+  ;; SPC triggers evil's leader map, so the typed keys really are "SPC p" etc.
+  (which-key-add-key-based-replacements
+    "SPC a" "agent"
+    "SPC c" "code"                       ; only where eglot is running
+    "SPC f" "file"
+    "SPC g" "git"
+    "SPC o" "org"
+    "SPC p" "project"
+    "SPC q" "quit"
+    "SPC s" "search buffer"              ; project: SPC p s, org: SPC o s
+    "SPC w" "window")
   (savehist-mode)                  ; remember minibuffer history
   (recentf-mode)                   ; remember recently opened files
   (save-place-mode)                ; reopen files where you left off
@@ -60,7 +86,8 @@
   (with-eval-after-load 'hideshow
     (evil-define-key 'normal hs-minor-mode-map (kbd "<tab>") #'evil-toggle-fold))
 
-  ;; Automatically switch to help documentation buffers
+  ;; Jump into the *eldoc* buffer when it opens (*Help* is handled by
+  ;; `help-window-select' above).
   (add-to-list 'display-buffer-alist
     '("\\*eldoc\\*"
       (display-buffer-reuse-window display-buffer-pop-up-window)
@@ -85,25 +112,40 @@
   (setq evil-want-keybinding nil      ; leave other modes to evil-collection
         evil-want-C-u-scroll t        ; C-u scrolls up, as in Vim
         evil-want-Y-yank-to-eol t     ; Y behaves like y$
-        evil-undo-system 'undo-redo)  ; Emacs's own linear undo/redo (C-r)
+        evil-undo-system 'undo-redo   ; Emacs's own linear undo/redo (C-r)
+        ;; Where lines wrap (`visual-line-mode', e.g. the agent viewport),
+        ;; j/k/0/$ and line operators like dd act on screen lines, not on
+        ;; a whole paragraph that's one long line in the buffer.
+        evil-respect-visual-line-mode t)
   :config
   (evil-mode 1)
+
+  ;; SPC u stacks like C-u: SPC u SPC u = C-u C-u. Plain `universal-argument'
+  ;; always resets to C-u; only a literal C-u straight after it multiplies.
+  (defun my/universal-argument (arg)
+    "Like `universal-argument', but repeating it multiplies the argument by 4."
+    (interactive "P")
+    (if (consp arg)
+        (universal-argument-more arg)
+      (universal-argument)))
 
   ;; Leader key: SPC in normal, visual and motion (help buffers etc.) states.
   (evil-set-leader '(normal visual motion) (kbd "SPC"))
   (evil-define-key '(normal visual motion) 'global
     (kbd "<leader>:")  #'execute-extended-command ; SPC : = M-x
-    (kbd "<leader>u")  #'universal-argument       ; SPC u = C-u (C-u scrolls)
+    (kbd "<leader>u")  #'my/universal-argument    ; SPC u = C-u (C-u scrolls)
     (kbd "<leader>w")  evil-window-map            ; SPC w = C-w (window commands)
     (kbd "<leader>ff") #'find-file
     (kbd "<leader>fs") #'save-buffer              ; SPC f s = save file
-    (kbd "<leader>bd") #'kill-current-buffer
-    (kbd "<leader>bl") #'ibuffer
+    (kbd "<leader>k")  #'kill-current-buffer      ; SPC k = close this buffer
     (kbd "<leader>`")  #'evil-switch-to-windows-last-buffer ; toggle with previous buffer
     (kbd "<leader>pp") #'project-switch-project
-    (kbd "<leader>pc") #'project-compile          ; run a command at the project root
-    (kbd "<leader>pr") #'recompile              ; rerun the last one
+    ;; Outside a project, asks which project first (as SPC p s does).
+    (kbd "<leader>pf") #'project-find-file        ; open a file in the project
+    (kbd "<leader>pk") #'project-kill-buffers     ; close all of the project's buffers
     (kbd "<leader>qq") #'save-buffers-kill-emacs  ; SPC q q = quit Emacs
+    ;; Restarts keep the old load path, so after a home-manager switch
+    ;; that changes Emacs packages, quit (SPC q q) and relaunch instead.
     (kbd "<leader>qr") #'restart-emacs))          ; SPC q r = restart
 
 (use-package evil-collection
@@ -152,12 +194,45 @@
   (xref-show-definitions-function #'consult-xref)
   :init
   (evil-define-key '(normal visual motion) 'global
+    ;; Buffers, recent files (f SPC to narrow), project items (p SPC) ...
     (kbd "<leader>SPC") #'consult-buffer      ; SPC SPC
-    (kbd "<leader>bb")  #'consult-buffer      ; buffers + recent files, with preview
-    (kbd "<leader>fr")  #'consult-recent-file
     (kbd "<leader>sl")  #'consult-line        ; search lines in this buffer
-    (kbd "<leader>sr")  #'consult-ripgrep     ; search the whole project
-    (kbd "<leader>si")  #'consult-imenu))     ; jump to a function/definition
+    (kbd "<leader>si")  #'consult-imenu       ; jump to a function/definition
+    (kbd "<leader>ps")  #'my/consult-ripgrep-project) ; ripgrep this project
+  ;; SPC p s: ripgrep from the project root. Outside a project, ask which
+  ;; project first, like SPC p f ("... (choose a dir)" in that prompt
+  ;; searches any directory).
+  (defun my/consult-ripgrep-project ()
+    "Search the current project with ripgrep; prompt for a project if none."
+    (interactive)
+    (consult-ripgrep (project-root (project-current t))))
+  ;; SPC a b: pick an agent-shell session (any project, most recent
+  ;; first) in consult-buffer's UI, with live preview. A consult "source"
+  ;; describes one group of candidates; this one is used only here, not
+  ;; added to plain consult-buffer. When viewports are preferred, an item
+  ;; opens the session's viewport (if it has one), the same way
+  ;; `agent-shell-switch-buffer' does.
+  (defconst my/consult-source-agent-shell
+    `( :name     "Agent"
+       :category buffer
+       :face     consult-buffer
+       :history  buffer-name-history
+       :state    ,#'consult--buffer-state          ; live preview
+       :items
+       ,(lambda ()
+          (mapcar (lambda (shell)
+                    (consult--buffer-pair
+                     (or (and agent-shell-prefer-viewport-interaction
+                              (agent-shell-viewport--buffer
+                               :shell-buffer shell :existing-only t))
+                         shell)))
+                  (agent-shell-buffers))))
+    "consult source listing agent-shell sessions.")
+  (defun my/consult-agent-shell-buffer ()
+    "Switch to an agent-shell session, with preview."
+    (interactive)
+    (require 'agent-shell)                 ; SPC a b may be the first agent key
+    (consult-buffer '(my/consult-source-agent-shell))))
 
 ;;;; In-buffer completion
 (use-package corfu
@@ -198,6 +273,16 @@
 (use-package embark-consult
   :after (embark consult))
 
+;; Edit search results, then write the changes back to the files.
+;; SPC p s, C-. then E (export) gives a grep buffer of the matches. In it:
+;; i starts editing (evil-collection), ZZ or :w applies the edits, ZQ
+;; throws them all away. Emacs 31's built-in grep-edit-mode does similar,
+;; but changes files as you type and can't cancel.
+(use-package wgrep
+  :defer t                               ; its autoloads hook it into grep buffers
+  :custom
+  (wgrep-auto-save-buffer t))            ; save the changed files on ZZ / :w
+
 ;;;; Git
 (use-package magit
   :init
@@ -213,7 +298,7 @@
          (magit-post-refresh . diff-hl-magit-post-refresh))
   :config
   (diff-hl-flydiff-mode)                 ; update markers as you type, not just on save
-  (evil-define-key 'normal 'global
+  (evil-define-key '(normal visual motion) 'global
     (kbd "]h")         #'diff-hl-next-hunk
     (kbd "[h")         #'diff-hl-previous-hunk
     (kbd "<leader>gr") #'diff-hl-revert-hunk         ; discard the change at point
@@ -231,9 +316,19 @@
   ;; The theme colours these faces by background only, but a fringe bitmap's
   ;; lit pixels use the foreground. Move the colour over so only the bar is
   ;; coloured and the rest of the fringe stays the normal background.
-  (dolist (face '(diff-hl-insert diff-hl-delete diff-hl-change))
-    (set-face-foreground face (face-background face nil t))
-    (set-face-background face 'unspecified)))
+  ;; Redone after every theme load (`enable-theme-functions'), so the bars
+  ;; follow the new theme. The previous run's overrides would hide the new
+  ;; theme's colour, so clear them and recompute the face from the theme
+  ;; before reading its background.
+  (defun my/diff-hl-thin-faces (&rest _)
+    "Colour diff-hl's fringe bars by foreground instead of background."
+    (dolist (face '(diff-hl-insert diff-hl-delete diff-hl-change))
+      (set-face-attribute face nil :foreground 'unspecified :background 'unspecified)
+      (dolist (frame (frame-list)) (face-spec-recalc face frame))
+      (set-face-foreground face (face-background face nil t))
+      (set-face-background face 'unspecified)))
+  (my/diff-hl-thin-faces)
+  (add-hook 'enable-theme-functions #'my/diff-hl-thin-faces))
 
 ;;;; AI agents
 ;; agent-shell: chat with coding agents (Claude Code, Codex, Gemini, ...) in
@@ -241,22 +336,93 @@
 ;; Protocol), so Claude Code needs its ACP adapter on PATH: the
 ;; claude-agent-acp package in nix/home.nix.
 (use-package agent-shell
-  ;; These aren't autoloaded by agent-shell; listing them here makes
-  ;; use-package autoload them, so pressing their key loads the package.
-  :commands (agent-shell-send-dwim agent-shell-help-menu)
+  ;; Not autoloaded by agent-shell; listing it here makes use-package
+  ;; autoload it, so pressing its key loads the package.
+  :commands agent-shell-send-dwim
   :init
   ;; In :init so the keys exist before agent-shell loads (pressing one loads it).
   (evil-define-key '(normal visual motion) 'global
-    (kbd "<leader>aa") #'agent-shell                          ; start/reuse any agent
-    (kbd "<leader>ac") #'agent-shell-anthropic-start-claude-code ; new Claude session
+    (kbd "<leader>ab") #'my/consult-agent-shell-buffer        ; switch session (any project), with preview
     ;; Region (or error at point) into this project's shell. C-u: new
     ;; shell; C-u C-u: pick which shell.
     (kbd "<leader>as") #'agent-shell-send-dwim
-    (kbd "<leader>at") #'agent-shell-toggle                   ; show/hide agent window
-    (kbd "<leader>a?") #'agent-shell-help-menu)               ; transient of all commands
+    (kbd "<leader>aa") #'my/agent-shell-toggle)               ; this project's agent
+  ;; SPC a a: the agent for where you are, like SPC t for terminals.
+  ;; `agent-shell-toggle' alone can't do this: outside a project (or in a
+  ;; project with no agent yet) it asks you to pick a shell, and it hides
+  ;; an agent that's visible in another window instead of moving to it.
+  (defun my/agent-shell-buffer-p ()
+    "Non-nil if the current buffer is an agent shell or one of its viewports."
+    (derived-mode-p 'agent-shell-mode
+                    'agent-shell-viewport-view-mode
+                    'agent-shell-viewport-edit-mode))
+
+  (defun my/agent-shell-show (shell)
+    "Show agent SHELL, or move to its window if it's already visible.
+Shows the viewport instead when `agent-shell-prefer-viewport-interaction'
+is on, as `agent-shell-toggle' does."
+    ;; Both are agent-shell internals (the -- names); `agent-shell-toggle'
+    ;; uses the same pair. `--display-buffer' selects the window if the
+    ;; buffer is already showing, otherwise displays it and selects it.
+    (agent-shell--display-buffer
+     (if agent-shell-prefer-viewport-interaction
+         (agent-shell-viewport--buffer :shell-buffer shell)
+       shell)))
+
+  (defun my/agent-shell-toggle (&optional new)
+    "Show, move to or hide the agent for where you are.
+In an agent buffer (shell or viewport): hide it.
+In a project: show its most recent agent, or move to it if it's
+visible in another window; start one if the project has none.
+Elsewhere: show the most recent agent from any project; if there are
+none, ask which project (or directory) and start one there.
+SPC u SPC a a (prefix argument NEW): always start a new agent, in
+this project, or outside one in a project you pick."
+    (interactive "P")
+    (require 'agent-shell)
+    (let ((project (project-current)))
+      (cond
+       ;; Hide the selected window. (`agent-shell-toggle' would, from the
+       ;; raw shell buffer, pop up its viewport instead.)
+       ((and (not new) (my/agent-shell-buffer-p))
+        (quit-restore-window nil 'bury))
+       ;; `agent-shell-project-buffers' and `agent-shell-buffers' are
+       ;; most-recently-used first.
+       ((and (not new) project (agent-shell-project-buffers))
+        (my/agent-shell-show (car (agent-shell-project-buffers))))
+       ((and (not new) (not project) (agent-shell-buffers))
+        (my/agent-shell-show (car (agent-shell-buffers))))
+       ;; Start one. Outside a project, ask which project first and act as
+       ;; if you were in it (the same override `project-switch-project'
+       ;; uses, which agent-shell honours when choosing the directory).
+       ;; "... (choose a dir)" in that prompt allows any directory.
+       (t
+        (let ((project-current-directory-override
+               (or project-current-directory-override
+                   (unless project (project-prompt-project-dir)))))
+          (agent-shell (and new '(4))))))))     ; C-u: force a new shell
+  (with-eval-after-load 'project
+    ;; SPC p k: also close the viewport buffers. They're plain text
+    ;; buffers with no file, so the default rules skip them. (The agent's
+    ;; shell buffer is a comint buffer, which the defaults already close.)
+    (add-to-list 'project-kill-buffer-conditions
+                 '(derived-mode . agent-shell-viewport-view-mode) t)
+    (add-to-list 'project-kill-buffer-conditions
+                 '(derived-mode . agent-shell-viewport-edit-mode) t))
   :custom
   ;; SPC a a goes straight to Claude instead of asking which agent.
   (agent-shell-preferred-agent-config 'claude-code)
+  ;; Talk to the agent through the viewport instead of the comint shell:
+  ;; a plain text buffer to compose the prompt (edit mode), then a
+  ;; read-only page per prompt and response (view mode). SPC a a and
+  ;; SPC a s open it. evil-collection's keys: in edit mode, normal-state
+  ;; RET, :w or ZZ sends and :q cancels; in view mode, TAB or gj/gk move
+  ;; between items, r or gr replies, gy says yes, g1-g9 picks an option, and
+  ;; go jumps to the underlying shell buffer. Set to nil to go back.
+  (agent-shell-prefer-viewport-interaction t)
+  ;; Resuming a session replays the whole conversation, so [[ / ]] can
+  ;; page back through it. (Default `minimal' shows only the title.)
+  (agent-shell-session-restore-verbosity 'full)
   :config
   ;; This calls an agent-shell function, so it goes in :config (after it
   ;; loads) rather than :custom, which runs before.
@@ -264,25 +430,113 @@
   ;; not an API key.
   (setq agent-shell-anthropic-authentication
         (agent-shell-anthropic-make-authentication :login t))
-  ;; RET sends the prompt in insert state too (evil-collection already does
-  ;; normal state, and also follows links/buttons at point there).
-  ;; Bind <return> as well as RET: the GUI Enter key sends <return>, which
-  ;; only falls back to RET when nothing binds <return> itself, and
-  ;; evil-collection binds insert <return> to `newline' in the parent
-  ;; shell-maker-mode-map.
-  ;; S-RET or M-RET adds a newline, for multi-line prompts. M-RET normally
-  ;; queues/steers a prompt while the agent is busy; that's still on
-  ;; M-x agent-shell-submit-override.
-  (evil-define-key 'insert agent-shell-mode-map
-    (kbd "RET")        #'agent-shell-submit
-    (kbd "<return>")   #'agent-shell-submit
-    (kbd "S-<return>") #'newline
-    (kbd "M-RET")      #'newline
-    (kbd "M-<return>") #'newline)
   ;; Proposed-edit diffs take single-key answers (y/n/...), so open them in
   ;; Emacs state; C-z switches back to evil if needed. (In normal state,
   ;; evil-collection offers gy/gn to accept/reject and q to quit.)
-  (add-hook 'agent-shell-diff-mode-hook #'evil-emacs-state))
+  (add-hook 'agent-shell-diff-mode-hook #'evil-emacs-state)
+  ;; Viewport view mode: plain r replies, like agent-shell's own non-evil
+  ;; binding (evil-collection only offers gr). View mode is read-only, so
+  ;; evil's r (replace char) is never useful there.
+  ;; Reply buffer: [[ parks the draft and shows the last interaction (same
+  ;; as C-o / C-c C-p), so [[ and ]] walk one timeline: in view mode they
+  ;; move between interactions, and ]] past the newest returns to the
+  ;; draft with point where you left it.
+  (with-eval-after-load 'agent-shell-viewport
+    (evil-define-key 'normal agent-shell-viewport-view-mode-map
+      (kbd "r") #'agent-shell-viewport-reply)
+    (evil-define-key 'normal agent-shell-viewport-edit-mode-map
+      (kbd "[[") #'agent-shell-viewport-compose-peek-last))
+  ;; Read the viewport like prose: wrap at word boundaries at 80 columns,
+  ;; kept against the left edge, and indent the wrapped lines of a list
+  ;; item under its text, not under the bullet. This only changes how the
+  ;; text is displayed; no newlines are added to it.
+  (defun my/agent-shell-viewport-prose ()
+    "Show this viewport buffer as word-wrapped 80-column text."
+    (setq-local visual-fill-column-width 80)
+    ;; Highlight just the screen line the cursor is on. hl-line's default
+    ;; is the whole buffer line, which here is an entire paragraph.
+    (setq-local hl-line-range-function
+                (lambda ()
+                  (cons (save-excursion (vertical-motion 0) (point))
+                        (save-excursion (vertical-motion 1) (point)))))
+    (visual-line-mode)                 ; wrap at words, no fringe arrows
+    (visual-fill-column-mode)          ; ...at 80 columns, not the window edge
+    (visual-wrap-prefix-mode))         ; hanging indent for bullets (built in)
+  (add-hook 'agent-shell-viewport-view-mode-hook #'my/agent-shell-viewport-prose)
+  (add-hook 'agent-shell-viewport-edit-mode-hook #'my/agent-shell-viewport-prose))
+
+;; visual-fill-column: make `visual-line-mode' wrap at `fill-column' (or
+;; `visual-fill-column-width') instead of the window edge, by widening
+;; the margins. Used by the agent viewport above.
+(use-package visual-fill-column
+  :defer t)
+
+;;;; Terminal
+;; ghostel: terminal on Ghostty's VT engine. Installed by Nix (home.nix),
+;; which also builds its native module, so nothing here downloads it.
+(use-package ghostel
+  :ensure nil                          ; from Nix, not MELPA
+  ;; Its commands are autoloaded by the package; don't load it at startup.
+  :defer t
+  ;; In :init so the keys exist before ghostel loads (pressing one loads it).
+  :init
+  (defun my/ghostel-home-buffer-p (buffer)
+    "Non-nil if BUFFER is a plain (non-project) ghostel terminal."
+    (with-current-buffer buffer
+      (and (derived-mode-p 'ghostel-mode)
+           (assq 'name ghostel-identity)
+           (not (assq 'project-root ghostel-identity)))))
+
+  (defun my/ghostel-show-or-create (buffers create)
+    "Show the most recently used of BUFFERS, or call CREATE if there are none."
+    ;; `buffer-list' is most-recent first.
+    (if-let* ((recent (seq-find (lambda (b) (memq b buffers)) (buffer-list))))
+        (pop-to-buffer-same-window recent)
+      (funcall create)))
+
+  (defun my/ghostel-toggle (&optional arg)
+    "Show or hide the terminal for where you are.
+In any ghostel terminal: hide it (back to the previous buffer).
+In a project: show its most recent terminal, creating one at the root.
+Elsewhere: show the most recent $HOME terminal, creating one in ~.
+SPC u SPC t (C-u): always create a new terminal (project or ~).
+SPC u SPC u SPC t (C-u C-u): the $HOME terminal, even inside a project."
+    (interactive "P")
+    (let* ((home-only (equal arg '(16)))
+           (new (and arg (not home-only)))
+           (project (and (not home-only) (project-current))))
+      (cond
+       ((and (not new) (derived-mode-p 'ghostel-mode)) (quit-window))
+       (project
+        (if new
+            (ghostel-project t)
+          (my/ghostel-show-or-create (ghostel-project-buffer-list)
+                                     #'ghostel-project)))
+       (t
+        (let ((default-directory (expand-file-name "~/")))
+          (if new
+              (ghostel t)
+            (my/ghostel-show-or-create
+             (seq-filter #'my/ghostel-home-buffer-p (buffer-list))
+             #'ghostel)))))))
+
+  ;; SPC t: terminal for this project (or ~). See the docstring for SPC u.
+  (evil-define-key '(normal visual motion) 'global
+    (kbd "<leader>t") #'my/ghostel-toggle)
+  (with-eval-after-load 'project
+    ;; SPC p k: also close the project's terminals (the defaults skip them).
+    (add-to-list 'project-kill-buffer-conditions '(derived-mode . ghostel-mode) t))
+  :custom
+  ;; Never download or compile a module itself; Nix provides it.
+  (ghostel-module-auto-install nil))
+
+;; Insert state types into the shell; ESC gives normal state with vim
+;; motions/edits on the command line (ESC goes to the app inside vim, htop,
+;; ...; C-c C-r toggles that).
+(use-package evil-ghostel
+  :ensure nil                          ; from Nix, not MELPA
+  :after (ghostel evil)
+  :hook (ghostel-mode . evil-ghostel-mode))
 
 ;;;; Emacs Lisp
 (use-package elisp-mode
@@ -351,11 +605,12 @@ loaded, load the package first."
       (remove-hook 'before-save-hook #'eglot-format-buffer t)))
   (add-hook 'eglot-managed-mode-hook #'my/eglot-format-on-save)
 
-  ;; Code bindings, active only where eglot is running.
-  (evil-define-key 'normal eglot-mode-map
+  ;; Code bindings, active only where eglot is running. Visual state too,
+  ;; so SPC c a on a selection offers range actions (extract function, ...).
+  (evil-define-key '(normal visual) eglot-mode-map
     (kbd "<leader>ca") #'eglot-code-actions
-    (kbd "<leader>cr") #'eglot-rename
-    (kbd "<leader>cf") #'eglot-format-buffer
+    (kbd "<leader>cr") #'eglot-rename)
+  (evil-define-key 'normal eglot-mode-map
     (kbd "<leader>cd") #'consult-flymake           ; list all diagnostics
     (kbd "<leader>cu") #'xref-find-references      ; usages
     (kbd "K")          #'eldoc-doc-buffer          ; docs for symbol at point
@@ -374,6 +629,9 @@ loaded, load the package first."
   (defun my/org-search ()
     "Search .org files under ~/org/ with ripgrep (consult, live preview)."
     (interactive)
+    ;; The let below must be a dynamic binding, which needs consult's
+    ;; defcustom loaded first; otherwise it's silently lexical (and ignored).
+    (require 'consult)
     ;; Read when consult-ripgrep starts, so a let-binding is enough.
     ;; The default value is one string, and `append' on a string splits it
     ;; into characters, so wrap it in a list first (consult splits strings).
@@ -383,6 +641,7 @@ loaded, load the package first."
   (defun my/org-find-file ()
     "Find .org files under ~/org/ (recursively) with fd (consult, live preview)."
     (interactive)
+    (require 'consult)                    ; see `my/org-search'
     ;; consult-fd reads these args when it starts, so a let-binding is enough.
     (let ((consult-fd-args (append consult-fd-args '("-e org"))))
       (consult-fd "~/org/")))
@@ -485,6 +744,7 @@ Runs from `org-agenda-finalize-hook', i.e. after the agenda is built."
   :hook (org-mode . evil-org-mode)
   :config
   (evil-org-set-key-theme '(navigation insert textobjects additional calendar return)))
+
 ;; Show hidden emphasis/link markup when point is on it.
 (use-package org-appear
   :hook (org-mode . org-appear-mode)
