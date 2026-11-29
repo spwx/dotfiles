@@ -49,7 +49,7 @@
   (project-kill-buffers-display-buffer-list t) ; SPC p k lists what it will close
   ;; SPC p p, pick a project, then one key. Each matches the key you'd
   ;; use inside the project: f = SPC p f, s = SPC p s, m = SPC g g, and a /
-  ;; t open an agent / terminal at its root (like SPC a a / SPC t). These
+  ;; t open an agent / terminal at its root (like SPC a t / SPC t). These
   ;; all honour `project-current-directory-override', which is how they
   ;; know the project you picked without visiting a file there.
   (project-switch-commands
@@ -63,7 +63,8 @@
   (column-number-mode)
   (global-hl-line-mode)            ; highlight the cursor's line
   (which-key-mode)
-  ;; Name the SPC groups in which-key's popup instead of "+prefix".
+  ;; Name the SPC groups in which-key's popup instead of "+prefix", and
+  ;; give custom commands a short name instead of "my/...".
   ;; SPC triggers evil's leader map, so the typed keys really are "SPC p" etc.
   (which-key-add-key-based-replacements
     "SPC a" "agent"
@@ -74,6 +75,7 @@
     "SPC p" "project"
     "SPC q" "quit"
     "SPC s" "search buffer"              ; project: SPC p s, org: SPC o s
+    "SPC t" "terminal"                   ; show/hide; SPC u SPC t: new one
     "SPC w" "window")
   (savehist-mode)                  ; remember minibuffer history
   (recentf-mode)                   ; remember recently opened files
@@ -346,61 +348,11 @@
     ;; Region (or error at point) into this project's shell. C-u: new
     ;; shell; C-u C-u: pick which shell.
     (kbd "<leader>as") #'agent-shell-send-dwim
-    (kbd "<leader>aa") #'my/agent-shell-toggle)               ; this project's agent
-  ;; SPC a a: the agent for where you are, like SPC t for terminals.
-  ;; `agent-shell-toggle' alone can't do this: outside a project (or in a
-  ;; project with no agent yet) it asks you to pick a shell, and it hides
-  ;; an agent that's visible in another window instead of moving to it.
-  (defun my/agent-shell-buffer-p ()
-    "Non-nil if the current buffer is an agent shell or one of its viewports."
-    (derived-mode-p 'agent-shell-mode
-                    'agent-shell-viewport-view-mode
-                    'agent-shell-viewport-edit-mode))
-
-  (defun my/agent-shell-show (shell)
-    "Show agent SHELL, or move to its window if it's already visible.
-Shows the viewport instead when `agent-shell-prefer-viewport-interaction'
-is on, as `agent-shell-toggle' does."
-    ;; Both are agent-shell internals (the -- names); `agent-shell-toggle'
-    ;; uses the same pair. `--display-buffer' selects the window if the
-    ;; buffer is already showing, otherwise displays it and selects it.
-    (agent-shell--display-buffer
-     (if agent-shell-prefer-viewport-interaction
-         (agent-shell-viewport--buffer :shell-buffer shell)
-       shell)))
-
-  (defun my/agent-shell-toggle (&optional new)
-    "Show, move to or hide the agent for where you are.
-In an agent buffer (shell or viewport): hide it.
-In a project: show its most recent agent, or move to it if it's
-visible in another window; start one if the project has none.
-Elsewhere: show the most recent agent from any project; if there are
-none, ask which project (or directory) and start one there.
-SPC u SPC a a (prefix argument NEW): always start a new agent, in
-this project, or outside one in a project you pick."
-    (interactive "P")
-    (require 'agent-shell)
-    (let ((project (project-current)))
-      (cond
-       ;; Hide the selected window. (`agent-shell-toggle' would, from the
-       ;; raw shell buffer, pop up its viewport instead.)
-       ((and (not new) (my/agent-shell-buffer-p))
-        (quit-restore-window nil 'bury))
-       ;; `agent-shell-project-buffers' and `agent-shell-buffers' are
-       ;; most-recently-used first.
-       ((and (not new) project (agent-shell-project-buffers))
-        (my/agent-shell-show (car (agent-shell-project-buffers))))
-       ((and (not new) (not project) (agent-shell-buffers))
-        (my/agent-shell-show (car (agent-shell-buffers))))
-       ;; Start one. Outside a project, ask which project first and act as
-       ;; if you were in it (the same override `project-switch-project'
-       ;; uses, which agent-shell honours when choosing the directory).
-       ;; "... (choose a dir)" in that prompt allows any directory.
-       (t
-        (let ((project-current-directory-override
-               (or project-current-directory-override
-                   (unless project (project-prompt-project-dir)))))
-          (agent-shell (and new '(4))))))))     ; C-u: force a new shell
+    ;; Both built in. SPC a a starts a new agent in this directory's
+    ;; project (or here, outside one). SPC a t shows/hides the agent for
+    ;; this project, or the most recent one; it errors if there are none.
+    (kbd "<leader>aa") #'agent-shell-new-shell
+    (kbd "<leader>at") #'agent-shell-toggle)
   (with-eval-after-load 'project
     ;; SPC p k: also close the viewport buffers. They're plain text
     ;; buffers with no file, so the default rules skip them. (The agent's
@@ -410,15 +362,16 @@ this project, or outside one in a project you pick."
     (add-to-list 'project-kill-buffer-conditions
                  '(derived-mode . agent-shell-viewport-edit-mode) t))
   :custom
-  ;; SPC a a goes straight to Claude instead of asking which agent.
+  ;; New agents (SPC a a) go straight to Claude instead of asking which.
   (agent-shell-preferred-agent-config 'claude-code)
   ;; Talk to the agent through the viewport instead of the comint shell:
   ;; a plain text buffer to compose the prompt (edit mode), then a
-  ;; read-only page per prompt and response (view mode). SPC a a and
-  ;; SPC a s open it. evil-collection's keys: in edit mode, normal-state
-  ;; RET, :w or ZZ sends and :q cancels; in view mode, TAB or gj/gk move
-  ;; between items, r or gr replies, gy says yes, g1-g9 picks an option, and
-  ;; go jumps to the underlying shell buffer. Set to nil to go back.
+  ;; read-only page per prompt and response (view mode). SPC a a,
+  ;; SPC a t and SPC a s open it. evil-collection's keys: in edit mode,
+  ;; normal-state RET, :w or ZZ sends and :q cancels; in view mode, TAB
+  ;; or gj/gk move between items, r or gr replies, gy says yes, g1-g9
+  ;; picks an option, and go jumps to the underlying shell buffer. Set to
+  ;; nil to go back.
   (agent-shell-prefer-viewport-interaction t)
   ;; Resuming a session replays the whole conversation, so [[ / ]] can
   ;; page back through it. (Default `minimal' shows only the title.)
@@ -434,6 +387,21 @@ this project, or outside one in a project you pick."
   ;; Emacs state; C-z switches back to evil if needed. (In normal state,
   ;; evil-collection offers gy/gn to accept/reject and q to quit.)
   (add-hook 'agent-shell-diff-mode-hook #'evil-emacs-state)
+  ;; Chime when the agent finishes a turn, so you can look away while it
+  ;; works. agent-shell has no sound option, but each shell emits a
+  ;; `turn-complete' event; subscribe to it as every new shell starts.
+  ;; afplay is macOS's command-line player, run async so Emacs doesn't
+  ;; wait for the sound. Other choices: ls /System/Library/Sounds.
+  (defun my/agent-shell-chime (_event)
+    "Play a short sound."
+    (start-process "agent-shell-chime" nil
+                   "afplay" "/System/Library/Sounds/Glass.aiff"))
+  (defun my/agent-shell-subscribe-chime ()
+    "Chime whenever this shell's agent finishes a turn."
+    (agent-shell-subscribe-to :shell-buffer (current-buffer)
+                              :event 'turn-complete
+                              :on-event #'my/agent-shell-chime))
+  (add-hook 'agent-shell-mode-hook #'my/agent-shell-subscribe-chime)
   ;; Viewport view mode: plain r replies, like agent-shell's own non-evil
   ;; binding (evil-collection only offers gr). View mode is read-only, so
   ;; evil's r (replace char) is never useful there.
@@ -494,17 +462,14 @@ this project, or outside one in a project you pick."
         (pop-to-buffer-same-window recent)
       (funcall create)))
 
-  (defun my/ghostel-toggle (&optional arg)
+  (defun my/ghostel-toggle (&optional new)
     "Show or hide the terminal for where you are.
 In any ghostel terminal: hide it (back to the previous buffer).
 In a project: show its most recent terminal, creating one at the root.
 Elsewhere: show the most recent $HOME terminal, creating one in ~.
-SPC u SPC t (C-u): always create a new terminal (project or ~).
-SPC u SPC u SPC t (C-u C-u): the $HOME terminal, even inside a project."
+SPC u SPC t (prefix argument NEW): always create a new terminal."
     (interactive "P")
-    (let* ((home-only (equal arg '(16)))
-           (new (and arg (not home-only)))
-           (project (and (not home-only) (project-current))))
+    (let ((project (project-current)))
       (cond
        ((and (not new) (derived-mode-p 'ghostel-mode)) (quit-window))
        (project
@@ -520,7 +485,7 @@ SPC u SPC u SPC t (C-u C-u): the $HOME terminal, even inside a project."
              (seq-filter #'my/ghostel-home-buffer-p (buffer-list))
              #'ghostel)))))))
 
-  ;; SPC t: terminal for this project (or ~). See the docstring for SPC u.
+  ;; SPC t: terminal for this project (or ~); SPC u SPC t: a new one.
   (evil-define-key '(normal visual motion) 'global
     (kbd "<leader>t") #'my/ghostel-toggle)
   (with-eval-after-load 'project
