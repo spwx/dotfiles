@@ -5,6 +5,11 @@
 ;; everything else (evil, magit, ...).
 (require 'package)
 (add-to-list 'package-archives '("melpa" . "https://melpa.org/packages/") t)
+;; Installed by Nix (home.nix). MELPA's date versions look newer, so
+;; package-upgrade-all would install copies without the native module.
+;; "nix" isn't a real archive, so package.el never finds an upgrade.
+(setq package-pinned-packages '((ghostel . "nix")
+                                (evil-ghostel . "nix")))
 
 ;; use-package is built in (since 29). With this, every (use-package foo)
 ;; installs foo if it's missing.
@@ -46,18 +51,6 @@
   (help-window-select t)           ; jump into *Help* when it opens
   (global-auto-revert-non-file-buffers t) ; also refresh dired etc.
   (treesit-font-lock-level 4)      ; richest tree-sitter highlighting
-  (project-kill-buffers-display-buffer-list t) ; SPC p k lists what it will close
-  ;; SPC p p, pick a project, then one key. Each matches the key you'd
-  ;; use inside the project: f = SPC p f, s = SPC p s, m = SPC g g, and a /
-  ;; t open an agent / terminal at its root (like SPC a t / SPC t). These
-  ;; all honour `project-current-directory-override', which is how they
-  ;; know the project you picked without visiting a file there.
-  (project-switch-commands
-   '((project-find-file "Find file" ?f)
-     (my/consult-ripgrep-project "Search" ?s)
-     (magit-project-status "Magit" ?m)
-     (agent-shell "Agent" ?a)
-     (ghostel-project "Terminal" ?t)))
   :config
   (global-auto-revert-mode)        ; reload buffers when files change on disk
   (column-number-mode)
@@ -134,32 +127,57 @@
   ;; Leader key: SPC in normal, visual and motion (help buffers etc.) states.
   (evil-set-leader '(normal visual motion) (kbd "SPC"))
   (evil-define-key '(normal visual motion) 'global
-    (kbd "<leader>:")  #'execute-extended-command ; SPC : = M-x
+    (kbd "<leader>x")  #'execute-extended-command ; SPC x = M-x
+    (kbd "<leader>:")  #'eval-expression          ; SPC : = M-: (evaluate Lisp)
     (kbd "<leader>u")  #'my/universal-argument    ; SPC u = C-u (C-u scrolls)
     (kbd "<leader>w")  evil-window-map            ; SPC w = C-w (window commands)
     (kbd "<leader>ff") #'find-file
     (kbd "<leader>fs") #'save-buffer              ; SPC f s = save file
     (kbd "<leader>k")  #'kill-current-buffer      ; SPC k = close this buffer
     (kbd "<leader>`")  #'evil-switch-to-windows-last-buffer ; toggle with previous buffer
-    (kbd "<leader>pp") #'project-switch-project
-    ;; Outside a project, asks which project first (as SPC p s does).
-    (kbd "<leader>pf") #'project-find-file        ; open a file in the project
-    (kbd "<leader>pk") #'project-kill-buffers     ; close all of the project's buffers
     (kbd "<leader>qq") #'save-buffers-kill-emacs  ; SPC q q = quit Emacs
     ;; Restarts keep the old load path, so after a home-manager switch
     ;; that changes Emacs packages, quit (SPC q q) and relaunch instead.
     (kbd "<leader>qr") #'restart-emacs))          ; SPC q r = restart
 
+(use-package project
+  :ensure nil                      ; built in, nothing to install
+  ;; Unlike the other commands below, it isn't autoloaded upstream, so
+  ;; SPC p a would fail until something else had loaded project.el.
+  :commands project-remember-projects-under
+  :custom
+  (project-kill-buffers-display-buffer-list t) ; SPC p k lists what it will close
+  ;; SPC p p, pick a project, then one key. Each matches the key you'd
+  ;; use inside the project: f = SPC p f, s = SPC p s, m = SPC g g, and a /
+  ;; t open an agent / terminal at its root (like SPC a t / SPC t). These
+  ;; all honour `project-current-directory-override', which is how they
+  ;; know the project you picked without visiting a file there.
+  (project-switch-commands
+   '((project-find-file "Find file" ?f)
+     (my/consult-ripgrep-project "Search" ?s)
+     (magit-project-status "Magit" ?m)
+     (agent-shell "Agent" ?a)
+     (ghostel-project "Terminal" ?t)))
+  :init
+  (evil-define-key '(normal visual motion) 'global
+    (kbd "<leader>pp") #'project-switch-project
+    ;; Outside a project, asks which project first (as SPC p s does).
+    (kbd "<leader>pf") #'project-find-file        ; open a file in the project
+    (kbd "<leader>pk") #'project-kill-buffers     ; close all of the project's buffers
+    (kbd "<leader>pc") #'project-compile          ; build/test command at the root
+    (kbd "<leader>pD") #'project-dired            ; the root in dired
+    ;; Pick a dir; it and any projects directly inside it get added to
+    ;; the SPC p p list. SPC u SPC p a searches all the way down. Only
+    ;; version-controlled dirs count (git init a plain folder first).
+    (kbd "<leader>pa") #'project-remember-projects-under
+    (kbd "<leader>pd") #'project-forget-project)) ; drop one from the list
+
 (use-package evil-collection
   :after evil
   :config
-  ;; Its agenda keys bind SPC to org-agenda-show, shadowing the leader. Its
-  ;; setup runs when org-agenda loads (which org-habit can trigger during
-  ;; init), so add the unbind hook before `evil-collection-init'.
-  (add-hook 'evil-collection-setup-hook
-            (lambda (mode _keymaps)
-              (when (eq mode 'org-agenda)
-                (evil-define-key 'normal org-agenda-mode-map (kbd "SPC") nil))))
+  ;; evil-org handles the agenda; drop evil-collection's version so they
+  ;; don't fight over the same keymap.
+  (setq evil-collection-mode-list (remove 'org-agenda evil-collection-mode-list))
   (evil-collection-init))
 
 (use-package evil-commentary
@@ -200,7 +218,8 @@
     (kbd "<leader>SPC") #'consult-buffer      ; SPC SPC
     (kbd "<leader>sl")  #'consult-line        ; search lines in this buffer
     (kbd "<leader>si")  #'consult-imenu       ; jump to a function/definition
-    (kbd "<leader>ps")  #'my/consult-ripgrep-project) ; ripgrep this project
+    (kbd "<leader>ps")  #'my/consult-ripgrep-project ; ripgrep this project
+    (kbd "<leader>pb")  #'consult-project-buffer) ; this project's buffers, with preview
   ;; SPC p s: ripgrep from the project root. Outside a project, ask which
   ;; project first, like SPC p f ("... (choose a dir)" in that prompt
   ;; searches any directory).
@@ -340,18 +359,21 @@
 (use-package agent-shell
   ;; Not autoloaded by agent-shell; listing it here makes use-package
   ;; autoload it, so pressing its key loads the package.
-  :commands agent-shell-send-dwim
+  :commands agent-shell-send-region
   :init
   ;; In :init so the keys exist before agent-shell loads (pressing one loads it).
   (evil-define-key '(normal visual motion) 'global
     (kbd "<leader>ab") #'my/consult-agent-shell-buffer        ; switch session (any project), with preview
-    ;; Region (or error at point) into this project's shell. C-u: new
-    ;; shell; C-u C-u: pick which shell.
-    (kbd "<leader>as") #'agent-shell-send-dwim
+    ;; Selected region into this project's shell.
+    (kbd "<leader>as") #'agent-shell-send-region
     ;; Both built in. SPC a a starts a new agent in this directory's
     ;; project (or here, outside one). SPC a t shows/hides the agent for
     ;; this project, or the most recent one; it errors if there are none.
     (kbd "<leader>aa") #'agent-shell-new-shell
+    ;; Like Claude Code's /clear: replace this session with a fresh one.
+    ;; Works in the shell and both viewport modes. (Sending a bare `clear'
+    ;; only clears the shell buffer's text; the agent keeps its context.)
+    (kbd "<leader>ac") #'agent-shell-restart
     (kbd "<leader>at") #'agent-shell-toggle)
   (with-eval-after-load 'project
     ;; SPC p k: also close the viewport buffers. They're plain text
@@ -364,6 +386,9 @@
   :custom
   ;; New agents (SPC a a) go straight to Claude instead of asking which.
   (agent-shell-preferred-agent-config 'claude-code)
+  ;; Start prompts blank. By default agent-shell adds the region, error
+  ;; or current line from the buffer you were in. SPC a s ignores this.
+  (agent-shell-context-sources nil)
   ;; Talk to the agent through the viewport instead of the comint shell:
   ;; a plain text buffer to compose the prompt (edit mode), then a
   ;; read-only page per prompt and response (view mode). SPC a a,
@@ -376,6 +401,9 @@
   ;; Resuming a session replays the whole conversation, so [[ / ]] can
   ;; page back through it. (Default `minimal' shows only the title.)
   (agent-shell-session-restore-verbosity 'full)
+  ;; One plain-text header line instead of the default SVG image with
+  ;; the agent icon (`graphical'); nil hides the header.
+  (agent-shell-header-style 'text)
   :config
   ;; This calls an agent-shell function, so it goes in :config (after it
   ;; loads) rather than :custom, which runs before.
@@ -383,6 +411,24 @@
   ;; not an API key.
   (setq agent-shell-anthropic-authentication
         (agent-shell-anthropic-make-authentication :login t))
+  ;; Let Claude drive your real Chrome (logged-in sessions, a real
+  ;; browser instead of a bare HTTP fetch, so fewer sites block it) via
+  ;; the Claude in Chrome extension. Headless Claude, which is what
+  ;; agent-shell runs, only loads it with --chrome. The ACP adapter
+  ;; passes `extraArgs' in the session's _meta through as CLI flags
+  ;; ("" = a flag with no value). The Claude config is built inside this
+  ;; function, so wrap it. This replaces agent-shell's default
+  ;; session-meta, so its thinking setting is repeated here; recheck it
+  ;; after agent-shell updates (see agent-shell-anthropic.el).
+  (advice-add 'agent-shell-anthropic-make-claude-code-config :filter-return
+              (lambda (config)
+                (setf (map-elt config :session-meta)
+                      '((claudeCode
+                         . ((options
+                             . ((thinking . ((type . "adaptive")
+                                             (display . "summarized")))
+                                (extraArgs . ((chrome . "")))))))))
+                config))
   ;; Proposed-edit diffs take single-key answers (y/n/...), so open them in
   ;; Emacs state; C-z switches back to evil if needed. (In normal state,
   ;; evil-collection offers gy/gn to accept/reject and q to quit.)
@@ -409,6 +455,11 @@
   ;; as C-o / C-c C-p), so [[ and ]] walk one timeline: in view mode they
   ;; move between interactions, and ]] past the newest returns to the
   ;; draft with point where you left it.
+  ;; Reply buffer: start in insert state, ready to type (Esc for normal
+  ;; state, where RET / :w sends). The view and edit modes take turns in
+  ;; the same buffer, and evil picks a mode's initial state each time it
+  ;; switches, so this applies on every reply (r / gr), not just the first.
+  (evil-set-initial-state 'agent-shell-viewport-edit-mode 'insert)
   (with-eval-after-load 'agent-shell-viewport
     (evil-define-key 'normal agent-shell-viewport-view-mode-map
       (kbd "r") #'agent-shell-viewport-reply)
@@ -636,10 +687,10 @@ loaded, load the package first."
        (org-agenda-overriding-header "Unscheduled TODOs")))))
   (org-capture-templates
    '(("t" "Task" entry (file+headline "tasks.org" "Inbox")
-      "* TODO %?\n%U")
+      "* TODO %?\nSCHEDULED: %t\n%U")
      ;; Same, plus %a: a link back to where you were when you hit SPC o c.
      ("l" "Task with link" entry (file+headline "tasks.org" "Inbox")
-      "* TODO %?\n%U\n%a")))
+      "* TODO %?\nSCHEDULED: %t\n%U\n%a")))
   ;; Only tasks.org, not org-agenda-files: anything refiled into the calendar
   ;; mirrors would be wiped on the next sync. Level 1 = the sections (Tasks,
   ;; Recurring, ...), level 2 = projects/tasks inside them.
@@ -702,13 +753,24 @@ Runs from `org-agenda-finalize-hook', i.e. after the agenda is built."
                                     (line-end-position) face)))
         (forward-line 1)))))
 
-;; Vim-style keys for Org: >>/<< on headings, text objects.
-;; Agenda keys come from evil-collection (it loads after evil-org and wins).
+;; Vim-style keys for Org (>>/<< on headings, text objects) and the agenda
+;; ([[/]] = previous/next week, H/L = move the item's date, see evil-org-agenda.el).
 (use-package evil-org
   :after org
   :hook (org-mode . evil-org-mode)
   :config
   (evil-org-set-key-theme '(navigation insert textobjects additional calendar return)))
+
+;; Separate from evil-org above: that one waits for an Org buffer (its
+;; :hook defers it), so opening the agenda first would leave it in Emacs
+;; state. This runs as soon as org-agenda loads.
+(use-package evil-org-agenda
+  :ensure nil                          ; ships with evil-org
+  :after org-agenda
+  :config
+  (evil-org-agenda-set-keys)           ; also makes the agenda start in motion state
+  ;; Its SPC (show entry) would hide the leader in the agenda.
+  (evil-define-key 'motion org-agenda-mode-map (kbd "SPC") nil))
 
 ;; Show hidden emphasis/link markup when point is on it.
 (use-package org-appear
@@ -719,6 +781,15 @@ Runs from `org-agenda-finalize-hook', i.e. after the agenda is built."
 ;; Pretty heading stars; maintained successor to org-bullets.
 (use-package org-superstar
   :hook (org-mode . org-superstar-mode))
+
+;; Write Anki cards as Org headings and push them to Anki (M-x
+;; anki-editor-push-notes). Talks to the AnkiConnect add-on on
+;; localhost:8765, so Anki must be running. It shells out to `curl',
+;; which macOS ships at /usr/bin/curl (always on exec-path).
+;; Enable per file with M-x anki-editor-mode, or a file-local line:
+;;   # -*- eval: (anki-editor-mode) -*-
+(use-package anki-editor
+  :after org)
 
 (with-eval-after-load 'calendar
   (evil-define-key 'normal calendar-mode-map
