@@ -122,7 +122,6 @@ in
     enable = true;
     enableDefaultConfig = false;
     settings = {
-      "pve proxmox".User = "root";
       # Unlock keys with the passphrase saved by `ssh-add --apple-use-keychain`
       # and load them into the agent on first use, so nothing needs
       # re-adding after a reboot.

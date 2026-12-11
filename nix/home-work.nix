@@ -9,4 +9,11 @@
     "$HOME/.toolbox/bin"
     "$HOME/.aim/mcp-servers"
   ];
+
+  # The work laptop's GitHub key isn't one of ssh's default names, so
+  # point github.com at it explicitly.
+  programs.ssh.settings."github.com" = {
+    IdentityFile = "~/.ssh/id_github";
+    IdentitiesOnly = "yes";
+  };
 }

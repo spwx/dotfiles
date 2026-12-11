@@ -9,4 +9,7 @@
     # use uv/venvs per project, or python3.withPackages for global libs.
     pkgs.python3
   ];
+
+  # Home lab Proxmox host.
+  programs.ssh.settings."pve proxmox".User = "root";
 }
