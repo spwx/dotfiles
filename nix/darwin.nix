@@ -86,11 +86,7 @@
     ];
 
     casks = [
-      "8bitdo-ultimate-software-v2"
-      "claude-code"
-      "moonlight"
       "raycast"
-      "signal"
       "visual-studio-code"
     ];
   };

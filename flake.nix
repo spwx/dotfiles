@@ -15,10 +15,11 @@
     let
       # Set once here; passed to every module as the `username` argument.
       username = "spw";
-      hostname = "Seans-MacBook-Pro";
-    in
-    {
-      darwinConfigurations.${hostname} = nix-darwin.lib.darwinSystem {
+
+      # One Mac's config: the shared darwin.nix and home.nix, plus
+      # modules (system) and homeModules (home-manager) for anything only
+      # that machine gets.
+      mkDarwin = { modules ? [ ], homeModules ? [ ] }: nix-darwin.lib.darwinSystem {
         specialArgs = { inherit username; };
         modules = [
           ./nix/darwin.nix
@@ -28,10 +29,23 @@
             home-manager.useUserPackages = true;
             home-manager.backupFileExtension = "before-home-manager";
             home-manager.extraSpecialArgs = { inherit username; };
-            home-manager.users.${username} = import ./nix/home.nix;
+            home-manager.users.${username}.imports = [ ./nix/home.nix ] ++ homeModules;
           }
           { system.configurationRevision = self.rev or self.dirtyRev or null; }
-        ];
+        ] ++ modules;
+      };
+    in
+    {
+      # Switch with the name spelled out, e.g.
+      #   sudo darwin-rebuild switch --flake ~/.dotfiles#work
+      darwinConfigurations = {
+        # Personal laptop (named after its hostname, so the #name is optional).
+        "Seans-MacBook-Pro" = mkDarwin {
+          modules = [ ./nix/darwin-personal.nix ];
+          homeModules = [ ./nix/home-personal.nix ];
+        };
+        # Work laptop.
+        work = mkDarwin { homeModules = [ ./nix/home-work.nix ]; };
       };
 
       # Linux (any distro with Nix installed): home-manager on its own, no
@@ -45,6 +59,7 @@
         extraSpecialArgs = { inherit username; osConfig = null; };
         modules = [
           ./nix/home.nix
+          ./nix/home-personal.nix
           {
             home.username = username;
             home.homeDirectory = "/home/${username}";

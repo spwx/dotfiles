@@ -106,6 +106,10 @@ in
       merge.conflictStyle = "zdiff3";
     };
     ignores = [ "**/.claude/settings.local.json" ];
+    # Per-machine overrides that stay out of this repo (e.g. the work email
+    # on the work laptop). Read after the settings above, so it wins; git
+    # skips it silently on machines that don't have it.
+    includes = [ { path = "~/.config/git/local"; } ];
   };
 
   # ---------------------------------------------------------------------------
@@ -158,7 +162,8 @@ in
     rustup
 
     # AI: Claude Code's ACP adapter, which Emacs's agent-shell talks to.
-    # Claude Code itself is the Homebrew cask (darwin.nix); this drives it.
+    # Claude Code itself is the Homebrew cask on the personal Mac
+    # (darwin-personal.nix) and Toolbox on the work laptop; this drives it.
     claude-agent-acp
     # Reads an image off the macOS clipboard; agent-shell uses it to paste
     # images into the prompt (Cmd-V / agent-shell-send-clipboard-image).
@@ -166,11 +171,7 @@ in
 
     # other languages and tools
     pandoc   # document converter (org <-> markdown, docx, html, ...)
-    # nixpkgs' default Python, ahead of macOS's old /usr/bin/python3 (which
-    # stays for Apple's tools). Read-only, so no global `pip install`:
-    # use uv/venvs per project, or python3.withPackages for global libs.
-    python3
-    uv
+    uv       # python3 itself is in home-personal.nix (not on the work laptop)
     zig
 
     # containers (VMs via `podman machine`)
@@ -248,6 +249,13 @@ in
   xdg.configFile."emacs/custom.el".source =
     config.lib.file.mkOutOfStoreSymlink
       "${config.home.homeDirectory}/.dotfiles/emacs/custom.el";
+
+  # rift (tiling WM, macOS only; launchd agent in window-management.nix).
+  # Out-of-store link so edits are picked up by rift's config watcher.
+  xdg.configFile."rift/config.toml" = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+    source = config.lib.file.mkOutOfStoreSymlink
+      "${config.home.homeDirectory}/.dotfiles/rift/config.toml";
+  };
 
   # VS Code settings for vscode-neovim. VS Code itself is the Homebrew cask
   # (package = null). mutableUserSettings merges these keys into the
