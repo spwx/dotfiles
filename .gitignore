@@ -1,3 +1,4 @@
 *.log
 opencode.json
 .DS_Store
+emacs/custom.el
