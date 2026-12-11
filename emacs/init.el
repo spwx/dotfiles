@@ -674,6 +674,14 @@ loaded, load the package first."
   ;; A directory entry pulls in every .org file inside it.
   ;; Everything lives in tasks.org; new captures land under its "Inbox" heading.
   (org-agenda-files '("~/org/tasks.org" "~/org/calendars/"))
+  ;; Left of | = still open, right = finished. The letters are the keys in
+  ;; the SPC o t menu. WAIT = blocked on someone else.
+  (org-todo-keywords '((sequence "TODO(t)" "WAIT(w)" "|" "STOP(s)" "DONE(d)")))
+  ;; Colours come from theme faces, so they follow the theme: `warning' is
+  ;; yellow/amber, `shadow' is dimmed grey. A colour name like "yellow"
+  ;; would not: that's always #ffff00. org-todo/org-done fill in the rest (bold).
+  (org-todo-keyword-faces '(("WAIT" :inherit (warning org-todo))
+                            ("STOP" :inherit (shadow org-done))))
   (org-log-done 'time)                   ; CLOSED: timestamp when marked DONE
   (org-agenda-use-time-grid nil)         ; no 8:00/10:00/... lines in the agenda
   ;; SPC o a u: open TODOs with no SCHEDULED or DEADLINE, i.e. the ones that
@@ -712,6 +720,10 @@ loaded, load the package first."
   (org-habit-show-habits-only-for-today t) ; keep future agenda days uncluttered
   :config
   (require 'org-habit)
+  ;; SPC o t: set this headline's TODO state. The (t)/(s)/(d) keys in
+  ;; `org-todo-keywords' make `org-todo' show a pick-one menu, not cycle.
+  (evil-define-key 'normal org-mode-map
+    (kbd "<leader>ot") #'org-todo)
   ;; Date prompt: steer the calendar with C-hjkl. This keymap only
   ;; exists once Org has loaded, hence :config.
   (keymap-set org-read-date-minibuffer-local-map "C-h" #'org-calendar-backward-day)
